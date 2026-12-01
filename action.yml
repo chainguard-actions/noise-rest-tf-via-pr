@@ -385,35 +385,33 @@ runs:
         for arg in "${show_args[@]}"; do
           command+=$'\n'$(sed 's/^/ /' <<< "$ALL_ARGS" | grep "^ -${arg}" || true)
         done
+        command=$(tr -d '\n' <<< "$command")
         sanitize() { printf '%s' "$1" | tr -d '\n\r'; }
-        command=$(sanitize "$command")
-        echo "command=$command" >> "$GITHUB_OUTPUT"
+        rand_eof() { printf '%s_%s' "$1" "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; }
+        echo "command=$(sanitize "$command")" >> "$GITHUB_OUTPUT"
 
         # Parse the "tf.console.txt" file, truncated for character limit.
         console=$(head --bytes=42000 tf.console.txt)
         if [[ ${#console} -eq 42000 ]]; then console+=$'\n…'; fi
-        eof="EORESULTTFVIAPR_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-        { echo "result<<$eof"; echo "$console"; echo "$eof"; } >> "$GITHUB_OUTPUT"
+        eof="$(rand_eof EORESULTTFVIAPR)"
+        echo "result<<$eof"$'\n'"$console"$'\n'"$eof" >> "$GITHUB_OUTPUT"
 
         # Parse the "tf.console.txt" file for the summary.
         summary=$(awk '/^(Error:|Plan:|Apply complete!|No changes.|Success)/ {line=$0} END {if (line) print line; else print "View output."}' tf.console.txt)
-        summary=$(sanitize "$summary")
-        echo "summary=$summary" >> "$GITHUB_OUTPUT"
+        echo "summary=$(sanitize "$summary")" >> "$GITHUB_OUTPUT"
 
         # Add summary to the current job's check run, if "job.check_run_id" is available (e.g., not on GHES).
         if [[ -n "$GH_CHECK_RUN_ID" ]]; then
           workflow_job=$(gh api "/repos/$GH_REPO/actions/jobs/$GH_CHECK_RUN_ID" --header "$GH_API" --method GET) || true
           GH_TOKEN=$GH_ACTIONS_TOKEN gh api "/repos/$GH_REPO/check-runs/$GH_CHECK_RUN_ID" --header "$GH_API" --method PATCH --raw-field "output[title]=$summary" --raw-field "output[summary]=$summary" > /dev/null || true
         fi
-        safe_check_run_id=$(sanitize "$GH_CHECK_RUN_ID")
-        echo "job=$safe_check_run_id" >> "$GITHUB_OUTPUT"
-        echo "check_id=$safe_check_run_id" >> "$GITHUB_OUTPUT"
+        echo "job=$(sanitize "$GH_CHECK_RUN_ID")" >> "$GITHUB_OUTPUT"
+        echo "check_id=$(sanitize "$GH_CHECK_RUN_ID")" >> "$GITHUB_OUTPUT"
 
         # Link to the current job and its highest in-progress step, if available, otherwise to the workflow run.
         workflow_step=$(jq --raw-output '[.steps[]? | select(.status == "in_progress") | .number] | max // empty' <<< "${workflow_job:-}" 2>/dev/null) || true
         run_url=$GH_SERVER_URL/$GH_REPO/actions/runs/$GH_RUN_ID${GH_CHECK_RUN_ID:+/job/$GH_CHECK_RUN_ID${workflow_step:+#step:$workflow_step:1}}
-        run_url=$(sanitize "$run_url")
-        echo "run_url=$run_url" >> "$GITHUB_OUTPUT"
+        echo "run_url=$(sanitize "$run_url")" >> "$GITHUB_OUTPUT"
 
         # If "tf.diff.txt" exists, display it within a "diff" block, truncated for character limit.
         diff=""
@@ -424,8 +422,8 @@ runs:
 
           diff_truncated=$(head --bytes=24000 tf.diff.txt)
           if [[ ${#diff_truncated} -eq 24000 ]]; then diff_truncated+=$'\n…'; fi
-          eof="EODIFFTFVIAPR_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-          { echo "diff<<$eof"; echo "$diff_truncated"; echo "$eof"; } >> "$GITHUB_OUTPUT"
+          eof="$(rand_eof EODIFFTFVIAPR)"
+          echo "diff<<$eof"$'\n'"$diff_truncated"$'\n'"$eof" >> "$GITHUB_OUTPUT"
 
           diff="
         <details${EXPAND_DIFF}><summary>Diff of ${diff_count} ${diff_change}.</summary>
@@ -470,8 +468,8 @@ runs:
 
         # Post output to job summary.
         echo "$body" >> "$GITHUB_STEP_SUMMARY"
-        eof="EOCOMMENTTFVIAPR_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-        { echo "comment_body<<$eof"; echo "$body"; echo "$eof"; } >> "$GITHUB_OUTPUT"
+        eof="$(rand_eof EOCOMMENTTFVIAPR)"
+        echo "comment_body<<$eof"$'\n'"$body"$'\n'"$eof" >> "$GITHUB_OUTPUT"
 
         # Clean up files, optionally including the plan file.
         if [[ "$INPUTS_PRESERVE_PLAN" != "true" ]]; then rm --force "$path"; fi
@@ -505,7 +503,7 @@ runs:
           gh api "/repos/$GH_REPO/issues/comments/$bot_comment" --header "$GH_API" --method DELETE || true
           pr_comment=$(gh api "/repos/$GH_REPO/issues/$GH_PR_NUMBER/comments" --header "$GH_API" --method POST --raw-field "body=$body") || true
         fi
-        comment_id=$(jq --raw-output '.id // empty' <<< "$pr_comment" 2>/dev/null) || true
+        comment_id="$(jq --raw-output '.id // empty' <<< "$pr_comment" 2>/dev/null)" || true
         echo "comment_id=$(sanitize "$comment_id")" >> "$GITHUB_OUTPUT"
 
 outputs:
