@@ -160,14 +160,14 @@ runs:
         fi
         pr_number="${pr_number:-0}"
         pr_number="$(sanitize "$pr_number")"
-        echo "pr=$pr_number" >> "$GITHUB_OUTPUT"
+        echo "pr=$(sanitize "$pr_number")" >> "$GITHUB_OUTPUT"
 
         # Identify the workflow run by MD5 hash of its distinguishing arguments.
         hash=$(args chdir workspace backend-config var-file var replace target destroy | sed 's/^/ /' | tr -d '\n' | md5sum)
         name="${INPUTS_TOOL}-${pr_number}-${hash%% *}.tfplan"
         name="$(sanitize "$name")"
-        echo "GH_IDENTIFIER_NAME=$name" >> "$GITHUB_ENV"
-        echo "name=$name" >> "$GITHUB_OUTPUT"
+        echo "GH_IDENTIFIER_NAME=$(sanitize "$name")" >> "$GITHUB_ENV"
+        echo "name=$(sanitize "$name")" >> "$GITHUB_OUTPUT"
 
     - if: ${{ inputs.format == 'true' }}
       id: format
@@ -380,6 +380,8 @@ runs:
       shell: bash
       run: |
         # Post output.
+        sanitize() { printf '%s' "$1" | tr -d '\n\r'; }
+        EOF_RAND="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
         # Remove each comma-delimited "hide-args" argument from the command, then append each "show-args" argument.
         command=$(cat tf.command.txt)
         IFS=',' read -ra hide_args <<< "$INPUTS_HIDE_ARGS"
@@ -390,36 +392,31 @@ runs:
         for arg in "${show_args[@]}"; do
           command+=$'\n'$(sed 's/^/ /' <<< "$ALL_ARGS" | grep "^ -${arg}" || true)
         done
-        command=$(tr -d '\n\r' <<< "$command")
-        echo "command=$command" >> "$GITHUB_OUTPUT"
-
-        # Random heredoc delimiter for multi-line outputs.
-        EOF_DELIM="EOF_$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        command=$(tr -d '\n' <<< "$command")
+        echo "command=$(sanitize "$command")" >> "$GITHUB_OUTPUT"
 
         # Parse the "tf.console.txt" file, truncated for character limit.
         console=$(head --bytes=42000 tf.console.txt)
         if [[ ${#console} -eq 42000 ]]; then console+=$'\n…'; fi
-        { echo "result<<$EOF_DELIM"; printf '%s\n' "$console"; echo "$EOF_DELIM"; } >> "$GITHUB_OUTPUT"
+        EORESULT="EORESULT_${EOF_RAND}"
+        echo "result<<$EORESULT"$'\n'"$console"$'\n'"$EORESULT" >> "$GITHUB_OUTPUT"
 
         # Parse the "tf.console.txt" file for the summary.
         summary=$(awk '/^(Error:|Plan:|Apply complete!|No changes.|Success)/ {line=$0} END {if (line) print line; else print "View output."}' tf.console.txt)
-        summary=$(printf '%s' "$summary" | tr -d '\n\r')
-        echo "summary=$summary" >> "$GITHUB_OUTPUT"
+        echo "summary=$(sanitize "$summary")" >> "$GITHUB_OUTPUT"
 
         # Add summary to the current job's check run, if "job.check_run_id" is available (e.g., not on GHES).
         if [[ -n "$GH_CHECK_RUN_ID" ]]; then
           workflow_job=$(gh api "/repos/$GH_REPO/actions/jobs/$GH_CHECK_RUN_ID" --header "$GH_API" --method GET) || true
           GH_TOKEN=$GH_ACTIONS_TOKEN gh api "/repos/$GH_REPO/check-runs/$GH_CHECK_RUN_ID" --header "$GH_API" --method PATCH --raw-field "output[title]=$summary" --raw-field "output[summary]=$summary" > /dev/null || true
         fi
-        check_run_id=$(printf '%s' "$GH_CHECK_RUN_ID" | tr -d '\n\r')
-        echo "job=$check_run_id" >> "$GITHUB_OUTPUT"
-        echo "check_id=$check_run_id" >> "$GITHUB_OUTPUT"
+        echo "job=$(sanitize "$GH_CHECK_RUN_ID")" >> "$GITHUB_OUTPUT"
+        echo "check_id=$(sanitize "$GH_CHECK_RUN_ID")" >> "$GITHUB_OUTPUT"
 
         # Link to the current job and its highest in-progress step, if available, otherwise to the workflow run.
         workflow_step=$(jq --raw-output '[.steps[]? | select(.status == "in_progress") | .number] | max // empty' <<< "${workflow_job:-}" 2>/dev/null) || true
         run_url=$GH_SERVER_URL/$GH_REPO/actions/runs/$GH_RUN_ID${GH_CHECK_RUN_ID:+/job/$GH_CHECK_RUN_ID${workflow_step:+#step:$workflow_step:1}}
-        run_url=$(printf '%s' "$run_url" | tr -d '\n\r')
-        echo "run_url=$run_url" >> "$GITHUB_OUTPUT"
+        echo "run_url=$(sanitize "$run_url")" >> "$GITHUB_OUTPUT"
 
         # If "tf.diff.txt" exists, display it within a "diff" block, truncated for character limit.
         diff=""
@@ -430,7 +427,8 @@ runs:
 
           diff_truncated=$(head --bytes=24000 tf.diff.txt)
           if [[ ${#diff_truncated} -eq 24000 ]]; then diff_truncated+=$'\n…'; fi
-          { echo "diff<<$EOF_DELIM"; printf '%s\n' "$diff_truncated"; echo "$EOF_DELIM"; } >> "$GITHUB_OUTPUT"
+          EODIFF="EODIFF_${EOF_RAND}"
+          echo "diff<<$EODIFF"$'\n'"$diff_truncated"$'\n'"$EODIFF" >> "$GITHUB_OUTPUT"
 
           diff="
         <details${EXPAND_DIFF}><summary>Diff of ${diff_count} ${diff_change}.</summary>
@@ -475,7 +473,8 @@ runs:
 
         # Post output to job summary.
         echo "$body" >> "$GITHUB_STEP_SUMMARY"
-        { echo "comment_body<<$EOF_DELIM"; printf '%s\n' "$body"; echo "$EOF_DELIM"; } >> "$GITHUB_OUTPUT"
+        EOCOMMENT="EOCOMMENT_${EOF_RAND}"
+        echo "comment_body<<$EOCOMMENT"$'\n'"$body"$'\n'"$EOCOMMENT" >> "$GITHUB_OUTPUT"
 
         # Clean up files, optionally including the plan file.
         if [[ "$INPUTS_PRESERVE_PLAN" != "true" ]]; then rm --force "$path"; fi
@@ -510,8 +509,7 @@ runs:
           pr_comment=$(gh api "/repos/$GH_REPO/issues/$GH_PR_NUMBER/comments" --header "$GH_API" --method POST --raw-field "body=$body") || true
         fi
         comment_id=$(jq --raw-output '.id // empty' <<< "$pr_comment" 2>/dev/null) || true
-        comment_id=$(printf '%s' "$comment_id" | tr -d '\n\r')
-        echo "comment_id=$comment_id" >> "$GITHUB_OUTPUT"
+        echo "comment_id=$(sanitize "$comment_id")" >> "$GITHUB_OUTPUT"
 
 outputs:
   check-id:
