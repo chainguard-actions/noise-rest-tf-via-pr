@@ -394,9 +394,9 @@ runs:
         for arg in "${show_args[@]}"; do
           command+=$'\n'$(sed 's/^/ /' <<< "$ALL_ARGS" | grep "^ -${arg}" || true)
         done
+        command=$(tr -d '\n' <<< "$command")
         sanitize() { printf '%s' "$1" | tr -d '\n\r'; }
         rand_eof() { printf '%s_%s' "$1" "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"; }
-        command=$(tr -d '\n' <<< "$command")
         echo "command=$(sanitize "$command")" >> "$GITHUB_OUTPUT"
 
         # Parse the "tf.console.txt" file, truncated for character limit.
@@ -414,9 +414,8 @@ runs:
           workflow_job=$(gh api "/repos/$GH_REPO/actions/jobs/$GH_CHECK_RUN_ID" --header "$GH_API" --method GET) || true
           GH_TOKEN=$GH_ACTIONS_TOKEN gh api "/repos/$GH_REPO/check-runs/$GH_CHECK_RUN_ID" --header "$GH_API" --method PATCH --raw-field "output[title]=$summary" --raw-field "output[summary]=$summary" > /dev/null || true
         fi
-        safe_check_run_id="$(sanitize "$GH_CHECK_RUN_ID")"
-        echo "job=$safe_check_run_id" >> "$GITHUB_OUTPUT"
-        echo "check_id=$safe_check_run_id" >> "$GITHUB_OUTPUT"
+        echo "job=$(sanitize "$GH_CHECK_RUN_ID")" >> "$GITHUB_OUTPUT"
+        echo "check_id=$(sanitize "$GH_CHECK_RUN_ID")" >> "$GITHUB_OUTPUT"
 
         # Link to the current job and its highest in-progress step, if available, otherwise to the workflow run.
         workflow_step=$(jq --raw-output '[.steps[]? | select(.status == "in_progress") | .number] | max // empty' <<< "${workflow_job:-}" 2>/dev/null) || true
@@ -513,8 +512,7 @@ runs:
           gh api "/repos/$GH_REPO/issues/comments/$bot_comment" --header "$GH_API" --method DELETE || true
           pr_comment=$(gh api "/repos/$GH_REPO/issues/$GH_PR_NUMBER/comments" --header "$GH_API" --method POST --raw-field "body=$body") || true
         fi
-        comment_id="$(jq --raw-output '.id // empty' <<< "$pr_comment" 2>/dev/null)" || true
-        echo "comment_id=$(sanitize "$comment_id")" >> "$GITHUB_OUTPUT"
+        echo "comment_id=$(jq --raw-output '.id // empty' <<< "$pr_comment" 2>/dev/null)" >> "$GITHUB_OUTPUT"
 
 outputs:
   check-id:
